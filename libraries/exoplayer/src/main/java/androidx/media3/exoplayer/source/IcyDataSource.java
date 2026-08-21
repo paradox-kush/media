@@ -21,12 +21,14 @@ import static java.lang.Math.min;
 
 import android.net.Uri;
 import androidx.annotation.Nullable;
+import androidx.media3.common.ByteBufferDataReader;
 import androidx.media3.common.C;
 import androidx.media3.common.util.ParsableByteArray;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.TransferListener;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 
@@ -36,7 +38,7 @@ import java.util.Map;
  * <p>Note: {@link #open(DataSpec)} and {@link #close()} are not supported. This implementation is
  * intended to wrap upstream {@link DataSource} instances that are opened and closed directly.
  */
-/* package */ final class IcyDataSource implements DataSource {
+/* package */ final class IcyDataSource implements DataSource, ByteBufferDataReader {
 
   public interface Listener {
 
@@ -89,6 +91,32 @@ import java.util.Map;
       }
     }
     int bytesRead = upstream.read(buffer, offset, min(bytesUntilMetadata, length));
+    if (bytesRead != C.RESULT_END_OF_INPUT) {
+      bytesUntilMetadata -= bytesRead;
+    }
+    return bytesRead;
+  }
+
+  @Override
+  public boolean supportsByteBufferRead() {
+    return upstream instanceof ByteBufferDataReader
+        && ((ByteBufferDataReader) upstream).supportsByteBufferRead();
+  }
+
+  @Override
+  public int read(ByteBuffer buffer, int length) throws IOException {
+    if (!supportsByteBufferRead()) {
+      throw new UnsupportedOperationException();
+    }
+    if (bytesUntilMetadata == 0) {
+      if (readMetadata()) {
+        bytesUntilMetadata = metadataIntervalBytes;
+      } else {
+        return C.RESULT_END_OF_INPUT;
+      }
+    }
+    int bytesRead =
+        ((ByteBufferDataReader) upstream).read(buffer, min(bytesUntilMetadata, length));
     if (bytesRead != C.RESULT_END_OF_INPUT) {
       bytesUntilMetadata -= bytesRead;
     }

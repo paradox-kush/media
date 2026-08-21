@@ -19,14 +19,18 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.base.Preconditions.checkState;
 
 import android.content.ContentResolver;
+import androidx.media3.common.NuvioEngineConfig;
 import android.content.Context;
 import android.net.Uri;
 import androidx.annotation.Nullable;
+import androidx.media3.common.ByteBufferDataReader;
+import androidx.media3.common.util.Assertions;
 import androidx.media3.common.util.Log;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.common.util.Util;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -59,7 +63,7 @@ import java.util.Map;
  *       data source if constructed using {@link #DefaultDataSource(Context, DataSource)}.
  * </ul>
  */
-public final class DefaultDataSource implements DataSource {
+public final class DefaultDataSource implements DataSource, ByteBufferDataReader {
 
   /** {@link DataSource.Factory} for {@link DefaultDataSource} instances. */
   public static final class Factory implements DataSource.Factory {
@@ -146,6 +150,7 @@ public final class DefaultDataSource implements DataSource {
   @Nullable private DataSource udpDataSource;
   @Nullable private DataSource dataSchemeDataSource;
   @Nullable private DataSource rawResourceDataSource;
+  @Nullable private DataSource localhostZeroCopyDataSource;
 
   @Nullable private DataSource dataSource;
 
@@ -243,6 +248,7 @@ public final class DefaultDataSource implements DataSource {
     maybeAddListenerToDataSource(udpDataSource, transferListener);
     maybeAddListenerToDataSource(dataSchemeDataSource, transferListener);
     maybeAddListenerToDataSource(rawResourceDataSource, transferListener);
+    maybeAddListenerToDataSource(localhostZeroCopyDataSource, transferListener);
   }
 
   @UnstableApi
@@ -271,7 +277,15 @@ public final class DefaultDataSource implements DataSource {
     } else if (SCHEME_RAW.equals(scheme) || SCHEME_ANDROID_RESOURCE.equals(scheme)) {
       dataSource = getRawResourceDataSource();
     } else {
-      dataSource = baseDataSource;
+      String host = dataSpec.uri.getHost();
+      boolean isLocalhost = host != null && (host.equalsIgnoreCase("127.0.0.1") || host.equalsIgnoreCase("localhost"));
+      if (isLocalhost && ("http".equals(scheme) || "https".equals(scheme))
+          && NuvioEngineConfig.get().isNativeAllocationEnabled()) {
+        Log.d(TAG, "Binding LocalhostZeroCopyDataSource for zero-copy socket loopback pipeline: " + dataSpec.uri);
+        dataSource = getLocalhostZeroCopyDataSource();
+      } else {
+        dataSource = baseDataSource;
+      }
     }
     // Open the source and return.
     return dataSource.open(dataSpec);
@@ -281,6 +295,20 @@ public final class DefaultDataSource implements DataSource {
   @Override
   public int read(byte[] buffer, int offset, int length) throws IOException {
     return checkNotNull(dataSource).read(buffer, offset, length);
+  }
+
+  @Override
+  public boolean supportsByteBufferRead() {
+    return dataSource instanceof ByteBufferDataReader
+        && ((ByteBufferDataReader) dataSource).supportsByteBufferRead();
+  }
+
+  @Override
+  public int read(ByteBuffer buffer, int length) throws IOException {
+    if (!supportsByteBufferRead()) {
+      throw new UnsupportedOperationException();
+    }
+    return ((ByteBufferDataReader) Assertions.checkNotNull(dataSource)).read(buffer, length);
   }
 
   @UnstableApi
@@ -376,6 +404,14 @@ public final class DefaultDataSource implements DataSource {
       addListenersToDataSource(rawResourceDataSource);
     }
     return rawResourceDataSource;
+  }
+
+  private DataSource getLocalhostZeroCopyDataSource() {
+    if (localhostZeroCopyDataSource == null) {
+      localhostZeroCopyDataSource = new LocalhostZeroCopyDataSource();
+      addListenersToDataSource(localhostZeroCopyDataSource);
+    }
+    return localhostZeroCopyDataSource;
   }
 
   private void addListenersToDataSource(DataSource dataSource) {

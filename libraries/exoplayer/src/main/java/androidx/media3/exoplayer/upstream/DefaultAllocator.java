@@ -20,6 +20,7 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import static java.lang.Math.max;
 
 import androidx.annotation.Nullable;
+import androidx.media3.common.NuvioEngineConfig;
 import androidx.media3.common.util.NullableType;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.common.util.Util;
@@ -33,7 +34,9 @@ public final class DefaultAllocator implements Allocator {
 
   private final boolean trimOnReset;
   private final int individualAllocationSize;
+  private final boolean forceNativeAllocation;
   @Nullable private final byte[] initialAllocationBlock;
+  private final @NullableType Allocation[] initialAllocations;
 
   private int targetBufferSize;
   private int allocatedCount;
@@ -49,7 +52,7 @@ public final class DefaultAllocator implements Allocator {
    * @param individualAllocationSize The length of each individual {@link Allocation}.
    */
   public DefaultAllocator(boolean trimOnReset, int individualAllocationSize) {
-    this(trimOnReset, individualAllocationSize, 0);
+    this(trimOnReset, individualAllocationSize, 0, false);
   }
 
   /**
@@ -65,20 +68,50 @@ public final class DefaultAllocator implements Allocator {
    */
   public DefaultAllocator(
       boolean trimOnReset, int individualAllocationSize, int initialAllocationCount) {
+    this(trimOnReset, individualAllocationSize, initialAllocationCount, false);
+  }
+
+  /**
+   * Constructs an instance forcing native allocation or fallback to global configuration.
+   *
+   * @param trimOnReset Whether memory is freed when the allocator is reset.
+   * @param individualAllocationSize The length of each individual {@link Allocation}.
+   * @param initialAllocationCount The number of allocations to create up front.
+   * @param forceNativeAllocation Whether to force native off-heap memory allocation regardless of
+   *     settings.
+   */
+  public DefaultAllocator(
+      boolean trimOnReset,
+      int individualAllocationSize,
+      int initialAllocationCount,
+      boolean forceNativeAllocation) {
     checkArgument(individualAllocationSize > 0);
     checkArgument(initialAllocationCount >= 0);
     this.trimOnReset = trimOnReset;
     this.individualAllocationSize = individualAllocationSize;
+    this.forceNativeAllocation = forceNativeAllocation;
     this.availableCount = initialAllocationCount;
     this.availableAllocations = new Allocation[initialAllocationCount + AVAILABLE_EXTRA_CAPACITY];
-    if (initialAllocationCount > 0) {
+    boolean useNativeAllocation =
+        forceNativeAllocation || NuvioEngineConfig.get().isNativeAllocationEnabled();
+    if (initialAllocationCount > 0 && !useNativeAllocation) {
       initialAllocationBlock = new byte[initialAllocationCount * individualAllocationSize];
+      initialAllocations = null;
       for (int i = 0; i < initialAllocationCount; i++) {
         int allocationOffset = i * individualAllocationSize;
         availableAllocations[i] = new Allocation(initialAllocationBlock, allocationOffset);
       }
+    } else if (initialAllocationCount > 0) {
+      initialAllocationBlock = null;
+      initialAllocations = new Allocation[initialAllocationCount];
+      for (int i = 0; i < initialAllocationCount; i++) {
+        Allocation allocation = createAllocation(individualAllocationSize);
+        availableAllocations[i] = allocation;
+        initialAllocations[i] = allocation;
+      }
     } else {
       initialAllocationBlock = null;
+      initialAllocations = null;
     }
   }
 
@@ -104,7 +137,7 @@ public final class DefaultAllocator implements Allocator {
       allocation = checkNotNull(availableAllocations[--availableCount]);
       availableAllocations[availableCount] = null;
     } else {
-      allocation = new Allocation(new byte[individualAllocationSize], 0);
+      allocation = createAllocation(individualAllocationSize);
       if (allocatedCount > availableAllocations.length) {
         // Make availableAllocations be large enough to contain all allocations made by this
         // allocator so that release() does not need to grow the availableAllocations array. See
@@ -139,19 +172,18 @@ public final class DefaultAllocator implements Allocator {
       return;
     }
 
-    if (initialAllocationBlock != null) {
-      // Some allocations are backed by an initial block. We need to make sure that we hold onto all
-      // such allocations. Re-order the available allocations so that the ones backed by the initial
-      // block come first.
+    if (initialAllocationBlock != null || initialAllocations != null) {
+      // Some allocations were created up front. Re-order the available allocations so that they
+      // come first and are retained when trimming.
       int lowIndex = 0;
       int highIndex = availableCount - 1;
       while (lowIndex <= highIndex) {
         Allocation lowAllocation = checkNotNull(availableAllocations[lowIndex]);
-        if (lowAllocation.data == initialAllocationBlock) {
+        if (isInitialAllocation(lowAllocation)) {
           lowIndex++;
         } else {
           Allocation highAllocation = checkNotNull(availableAllocations[highIndex]);
-          if (highAllocation.data != initialAllocationBlock) {
+          if (!isInitialAllocation(highAllocation)) {
             highIndex--;
           } else {
             availableAllocations[lowIndex++] = highAllocation;
@@ -168,6 +200,12 @@ public final class DefaultAllocator implements Allocator {
     }
 
     // Discard allocations beyond the target.
+    for (int i = targetAvailableCount; i < availableCount; i++) {
+      Allocation allocation = availableAllocations[i];
+      if (allocation != null && allocation.buffer != null) {
+        freeAllocation(allocation);
+      }
+    }
     Arrays.fill(availableAllocations, targetAvailableCount, availableCount, null);
     availableCount = targetAvailableCount;
   }
@@ -175,6 +213,16 @@ public final class DefaultAllocator implements Allocator {
   @Override
   public synchronized int getTotalBytesAllocated() {
     return allocatedCount * individualAllocationSize;
+  }
+
+  /** Returns the total number of bytes currently occupied by unused (pooled) allocations. */
+  public synchronized int getAvailableBytes() {
+    return availableCount * individualAllocationSize;
+  }
+
+  /** Returns the total number of bytes held by this allocator: allocated plus pooled. */
+  public synchronized int getMemoryFootprint() {
+    return (allocatedCount + availableCount) * individualAllocationSize;
   }
 
   @Override
@@ -185,5 +233,35 @@ public final class DefaultAllocator implements Allocator {
   /** Returns the total number of bytes currently occupied by unused allocations. */
   public synchronized int getUnusedBytesAllocated() {
     return availableCount * individualAllocationSize;
+  }
+
+  private Allocation createAllocation(int size) {
+    if (!forceNativeAllocation && !NuvioEngineConfig.get().isNativeAllocationEnabled()) {
+      return new Allocation(new byte[size], 0);
+    }
+    @Nullable Allocation allocation = DefaultAllocatorNative.createAllocation(size);
+    return allocation != null
+        ? allocation
+        : new Allocation(java.nio.ByteBuffer.allocateDirect(size), 0);
+  }
+
+  private boolean isInitialAllocation(Allocation allocation) {
+    if (initialAllocationBlock != null && allocation.data == initialAllocationBlock) {
+      return true;
+    }
+    if (initialAllocations != null) {
+      for (Allocation initialAllocation : initialAllocations) {
+        if (allocation == initialAllocation) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static void freeAllocation(Allocation allocation) {
+    if (allocation.nativeHandle != 0) {
+      DefaultAllocatorNative.freeAllocation(allocation);
+    }
   }
 }

@@ -19,12 +19,14 @@ import static com.google.common.base.Preconditions.checkNotNull;
 
 import android.net.Uri;
 import androidx.annotation.Nullable;
+import androidx.media3.common.ByteBufferDataReader;
 import androidx.media3.common.C;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSourceInputStream;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.TransferListener;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.Key;
@@ -46,7 +48,7 @@ import javax.crypto.spec.SecretKeySpec;
  * designed specifically for reading whole files as defined in an HLS media playlist. For this
  * reason the implementation is private to the HLS package.
  */
-/* package */ class Aes128DataSource implements DataSource {
+/* package */ class Aes128DataSource implements DataSource, ByteBufferDataReader {
 
   private final DataSource upstream;
   private final byte[] encryptionKey;
@@ -104,6 +106,16 @@ import javax.crypto.spec.SecretKeySpec;
       return C.RESULT_END_OF_INPUT;
     }
     return bytesRead;
+  }
+
+  @Override
+  public boolean supportsByteBufferRead() {
+    return false;
+  }
+
+  @Override
+  public final int read(ByteBuffer buffer, int length) throws IOException {
+    throw new UnsupportedOperationException();
   }
 
   @Override

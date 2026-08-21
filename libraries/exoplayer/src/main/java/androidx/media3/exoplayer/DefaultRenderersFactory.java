@@ -125,6 +125,7 @@ public class DefaultRenderersFactory implements RenderersFactory {
   private boolean enableAudioOutputPlaybackParameters;
   private boolean enableMediaCodecVideoRendererPrewarming;
   private boolean parseAv1SampleDependencies;
+  private boolean mapDV7ToHevc;
   private long lateThresholdToDropDecoderInputUs;
   private long videoRendererEarlySchedulingThresholdUs;
   private boolean enableMediaCodecBufferDecodeOnlyFlag;
@@ -158,6 +159,12 @@ public class DefaultRenderersFactory implements RenderersFactory {
   public final DefaultRenderersFactory setExtensionRendererMode(
       @ExtensionRendererMode int extensionRendererMode) {
     this.extensionRendererMode = extensionRendererMode;
+    return this;
+  }
+
+  @CanIgnoreReturnValue
+  public final DefaultRenderersFactory setMapDV7ToHevc(boolean mapDV7ToHevc) {
+    this.mapDV7ToHevc = mapDV7ToHevc;
     return this;
   }
 
@@ -508,7 +515,8 @@ public class DefaultRenderersFactory implements RenderersFactory {
             .experimentalSetParseAv1SampleDependencies(parseAv1SampleDependencies)
             .experimentalSetLateThresholdToDropDecoderInputUs(lateThresholdToDropDecoderInputUs)
             .setEnableDurationToProgressUs(enableMediaCodecVideoRendererDurationToProgressUs)
-            .setEarlySchedulingThresholdUs(videoRendererEarlySchedulingThresholdUs);
+            .setEarlySchedulingThresholdUs(videoRendererEarlySchedulingThresholdUs)
+            .setMapDV7ToHevc(mapDV7ToHevc);
     if (SDK_INT >= 34) {
       builder =
           builder.experimentalSetEnableMediaCodecBufferDecodeOnlyFlag(

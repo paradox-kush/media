@@ -21,6 +21,19 @@ plugins {
 android {
   namespace = "androidx.media3.exoplayer"
 
+  // Nuvio engine: off-heap allocator + zero-copy sample queue helpers (src/main/jni).
+  ndkVersion = "29.0.14206865"
+  defaultConfig { externalNativeBuild { cmake { targets += "media3_exoplayer_jni" } } }
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/jni/CMakeLists.txt")
+      // LINT.IfChange
+      // Should match cmake_minimum_required.
+      version = "3.22.1"
+      // LINT.ThenChange(src/main/jni/CMakeLists.txt)
+    }
+  }
+
   sourceSets {
     getByName("androidTest").assets.directories.add("../test_data/src/test/assets")
     getByName("test").assets.directories.add("../test_data/src/test/assets/")
