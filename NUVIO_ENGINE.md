@@ -1,0 +1,64 @@
+# Nuvio engine on androidx/media (Tuvora fork notes)
+
+Branch `nuvio-engine/<media3-version>` = upstream tag `<media3-version>` + the Nuvio engine
+patch set (originally `halibiram/media:feature/nuvio-engine-config-api`, 21 commits on 1.8.0):
+
+- `NuvioEngineConfig` (lib-common): `stockMode()` / `nuvioMode()` — native off-heap allocation,
+  zero-copy `ByteBufferDataReader` pipeline, 64 KB extractor scratch.
+- `DefaultAllocator` + `DefaultAllocatorNative` + `Allocation.buffer/nativeHandle` (lib-exoplayer):
+  JNI arena allocator (`src/main/jni/exoplayer_jni.cpp`, `libmedia3_exoplayer_jni.so`).
+- `SampleDataQueue(Native)`: native copies between direct buffers.
+- `ByteBufferDataReader` implemented across the DataSource family, `DefaultExtractorInput`,
+  `IcyDataSource`, `LocalhostZeroCopyDataSource`; `Aes128DataSource` opts out (HLS AES freezes).
+- `DefaultRenderersFactory.setMapDV7ToHevc` / `MediaCodecVideoRenderer.Builder.setMapDV7ToHevc`:
+  Dolby Vision profile 7 (dvhe.dtb) → HEVC decoder mapping.
+- Tuvora addition: `DefaultAllocator` returns native memory around `reset()` (post-reset trim
+  window + native preallocations released on reset); see `DefaultAllocatorTest`.
+
+## Build the AARs consumed by NuvioTV (`app/libs/`)
+
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17      # build
+export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
+./gradlew --no-configuration-cache \
+  :lib-common:assembleRelease :lib-datasource:assembleRelease :lib-datasource-okhttp:assembleRelease \
+  :lib-extractor:assembleRelease :lib-exoplayer:assembleRelease :lib-exoplayer-hls:assembleRelease
+# outputs: libraries/<module>/buildout/outputs/aar/lib-*-release.aar  (gradle.properties: buildDir=buildout)
+```
+
+`lib-exoplayer` pins `ndkVersion = "29.0.14206865"` and CMake 3.22.1 (`build.gradle.kts`); the JNI
+target is `media3_exoplayer_jni` (arm64-v8a, armeabi-v7a, x86, x86_64).
+
+## Unit tests
+
+Robolectric `sdk=NEWEST_SDK` (36) needs **JDK 21** (`brew install openjdk@21`):
+
+```bash
+JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./gradlew --no-configuration-cache \
+  :lib-exoplayer:testDebugUnitTest --tests 'androidx.media3.exoplayer.upstream.DefaultAllocatorTest' \
+                                   --tests 'androidx.media3.exoplayer.DefaultLoadControlTest' \
+  :lib-common:testDebugUnitTest   --tests 'androidx.media3.common.NuvioEngineConfigTest'
+```
+
+## Decoder AARs (NuvioTV ships them too; the app's media3 modules must all share one version)
+
+- **ffmpeg**: built from NuvioTV's `:ffmpeg-decoder-downmix` module (Tuvora AC-3 transcode/downmix
+  fork of `decoder_ffmpeg`), not from this repo: `./gradlew :ffmpeg-decoder-downmix:assembleRelease`
+  in NuvioTV (FFmpeg n7.0.2 static libs under its `src/main/jni/ffmpeg/android-libs`).
+- **av1 (dav1d)**: `git clone` `cpu_features` + `dav1d` into `libraries/decoder_av1/src/main/jni/`,
+  build `libdav1d.a` per ABI (upstream `build_dav1d.sh` needs bash ≥ 4; macOS `/bin/bash` is 3.2 —
+  use a `case`-based port), then `./gradlew :lib-decoder-av1:assembleRelease`.
+- **mpegh**: `git clone --branch r3.0.2 https://github.com/Fraunhofer-IIS/mpeghdec.git
+  libraries/decoder_mpegh/src/main/jni/libmpegh`, then `./gradlew :lib-decoder-mpegh:assembleRelease`.
+- **iamf**: 1.11.0 moved to `iamf_tools` (bazelisk). Not rebuilt by Tuvora so far.
+- Upstream pins no NDK for the decoder modules; pass an init script setting
+  `android.ndkVersion = "29.0.14206865"` to avoid AGP downloading its default NDK.
+
+## Porting to a newer media3
+
+1. `git worktree add -b nuvio-engine/<new> ../engine-<new> <new-tag>`
+2. `git cherry-pick` the engine commits from the previous `nuvio-engine/<old>` branch (or squash
+   `release-<old>..nuvio-engine/<old>` and cherry-pick that) — expect conflicts in
+   `DefaultAllocator`, `MediaCodecVideoRenderer`, `DefaultRenderersFactory`, import churn.
+3. Build + run the three test classes above, rebuild the AARs and decoders, bump NuvioTV's
+   `media3` catalog version to match, drop the AARs into `app/libs/`, compile and test NuvioTV.
