@@ -149,6 +149,130 @@ public final class DefaultAllocatorTest {
     assertThat(retainingAllocator.getAvailableBytes()).isEqualTo(ALLOCATION_SIZE);
   }
 
+  // Nuvio engine: allocator lifecycle. Native allocations are owned by the allocator instance —
+  // nothing frees them on GC — so the per-player (trimOnReset=true) allocator must return memory
+  // promptly around reset() without trimming on the hot path during playback.
+
+  @Test
+  public void release_beforeAnyTargetIsSet_doesNotTrim() {
+    // Start-up: the target is still 0 while the first loads run; pooling must not thrash.
+    DefaultAllocator allocator = new DefaultAllocator(/* trimOnReset= */ true, ALLOCATION_SIZE);
+    Allocation allocation = allocator.allocate();
+
+    allocator.release(allocation);
+
+    assertThat(allocator.getAvailableBytes()).isEqualTo(ALLOCATION_SIZE);
+  }
+
+  @Test
+  public void release_afterReset_trimsLateReleasesImmediately() {
+    // A loader thread can release allocations after the player was stopped/released. They must
+    // not be parked in the pool of an allocator that nobody will trim again.
+    DefaultAllocator allocator =
+        new DefaultAllocator(
+            /* trimOnReset= */ true,
+            ALLOCATION_SIZE,
+            /* initialAllocationCount= */ 0,
+            /* forceNativeAllocation= */ true);
+    Allocation first = allocator.allocate();
+    Allocation second = allocator.allocate();
+    Allocation third = allocator.allocate();
+    assertThat(allocator.getMemoryFootprint()).isEqualTo(3 * ALLOCATION_SIZE);
+
+    allocator.reset();
+    allocator.release(first);
+    allocator.release(new TestAllocationNode(second, new TestAllocationNode(third, null)));
+
+    assertThat(allocator.getMemoryFootprint()).isEqualTo(0);
+    assertThat(allocator.getAvailableBytes()).isEqualTo(0);
+  }
+
+  @Test
+  public void release_afterResetWithoutTrimOnReset_keepsAllocationsPooled() {
+    DefaultAllocator allocator = new DefaultAllocator(/* trimOnReset= */ false, ALLOCATION_SIZE);
+    Allocation allocation = allocator.allocate();
+
+    allocator.reset();
+    allocator.release(allocation);
+
+    assertThat(allocator.getAvailableBytes()).isEqualTo(ALLOCATION_SIZE);
+  }
+
+  @Test
+  public void setTargetBufferSize_afterReset_restoresPooling() {
+    // stop() followed by prepare() on the same player: a new target ends the post-reset window.
+    DefaultAllocator allocator = new DefaultAllocator(/* trimOnReset= */ true, ALLOCATION_SIZE);
+    allocator.setTargetBufferSize(2 * ALLOCATION_SIZE);
+    Allocation allocation = allocator.allocate();
+    allocator.reset();
+    allocator.setTargetBufferSize(2 * ALLOCATION_SIZE);
+
+    allocator.release(allocation);
+
+    assertThat(allocator.getAvailableBytes()).isEqualTo(ALLOCATION_SIZE);
+  }
+
+  @Test
+  public void release_withTargetSet_keepsSurplusPooledUntilTrim() {
+    // Hot path: release/allocate cycles during playback never free memory by themselves.
+    DefaultAllocator allocator = new DefaultAllocator(/* trimOnReset= */ true, ALLOCATION_SIZE);
+    allocator.setTargetBufferSize(4 * ALLOCATION_SIZE);
+    Allocation[] allocations = new Allocation[4];
+    for (int i = 0; i < allocations.length; i++) {
+      allocations[i] = allocator.allocate();
+    }
+    for (Allocation allocation : allocations) {
+      allocator.release(allocation);
+    }
+    Allocation extra = allocator.allocate();
+    allocator.release(extra);
+
+    assertThat(allocator.getMemoryFootprint()).isEqualTo(4 * ALLOCATION_SIZE);
+  }
+
+  @Test
+  public void reset_withTrimOnReset_releasesNativePreallocations() {
+    // Per-player allocators must not pin their native preallocations for the lifetime of the
+    // object: the arena is process-wide and the allocator is simply dropped on player release.
+    DefaultAllocator allocator =
+        new DefaultAllocator(
+            /* trimOnReset= */ true,
+            ALLOCATION_SIZE,
+            /* initialAllocationCount= */ 2,
+            /* forceNativeAllocation= */ true);
+    assertThat(allocator.getMemoryFootprint()).isEqualTo(2 * ALLOCATION_SIZE);
+
+    allocator.reset();
+
+    assertThat(allocator.getMemoryFootprint()).isEqualTo(0);
+  }
+
+  @Test
+  public void reset_withTrimOnReset_keepsHeapPreallocationBlock() {
+    // Stock behaviour: the heap initial block is one array; keeping its slices costs nothing.
+    DefaultAllocator allocator =
+        new DefaultAllocator(
+            /* trimOnReset= */ true, ALLOCATION_SIZE, /* initialAllocationCount= */ 2);
+
+    allocator.reset();
+
+    assertThat(allocator.getAvailableBytes()).isEqualTo(2 * ALLOCATION_SIZE);
+  }
+
+  @Test
+  public void reset_withoutTrimOnReset_keepsNativePreallocations() {
+    DefaultAllocator allocator =
+        new DefaultAllocator(
+            /* trimOnReset= */ false,
+            ALLOCATION_SIZE,
+            /* initialAllocationCount= */ 2,
+            /* forceNativeAllocation= */ true);
+
+    allocator.reset();
+
+    assertThat(allocator.getAvailableBytes()).isEqualTo(2 * ALLOCATION_SIZE);
+  }
+
   private static final class TestAllocationNode implements Allocator.AllocationNode {
 
     private final Allocation allocation;

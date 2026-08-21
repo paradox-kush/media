@@ -36,12 +36,18 @@ public final class DefaultAllocator implements Allocator {
   private final int individualAllocationSize;
   private final boolean forceNativeAllocation;
   @Nullable private final byte[] initialAllocationBlock;
-  private final @NullableType Allocation[] initialAllocations;
+  // Native (off-heap) allocations created up front; null when the initial allocations are heap
+  // slices of initialAllocationBlock, or after reset() released them (see trimOnReset).
+  private @NullableType Allocation[] initialAllocations;
 
   private int targetBufferSize;
   private int allocatedCount;
   private int availableCount;
   private @NullableType Allocation[] availableAllocations;
+  // True between reset() (with trimOnReset) and the next setTargetBufferSize(>0). Releases that
+  // arrive in this window come from loaders out-living the player; they are trimmed immediately
+  // so native memory is returned instead of being parked in a pool nobody will trim again.
+  private boolean trimLateReleases;
 
   /**
    * Constructs an instance without creating any {@link Allocation}s up front.
@@ -73,6 +79,10 @@ public final class DefaultAllocator implements Allocator {
 
   /**
    * Constructs an instance forcing native allocation or fallback to global configuration.
+   *
+   * <p>Note: native {@link Allocation}s created up front are never discarded by {@link #trim()}, but
+   * they are released by {@link #reset()} when {@code trimOnReset} is set: the native memory is owned
+   * by this instance and nothing frees it when a per-player allocator is dropped.
    *
    * @param trimOnReset Whether memory is freed when the allocator is reset.
    * @param individualAllocationSize The length of each individual {@link Allocation}.
@@ -117,13 +127,21 @@ public final class DefaultAllocator implements Allocator {
 
   public synchronized void reset() {
     if (trimOnReset) {
-      setTargetBufferSize(0);
+      // Native preallocations are released like any other pooled allocation from here on.
+      initialAllocations = null;
+      trimLateReleases = true;
+      targetBufferSize = 0;
+      trim();
     }
   }
 
   public synchronized void setTargetBufferSize(int targetBufferSize) {
     boolean targetBufferSizeReduced = targetBufferSize < this.targetBufferSize;
     this.targetBufferSize = targetBufferSize;
+    if (targetBufferSize > 0) {
+      // A new playback target ends the post-reset window; pooling resumes.
+      trimLateReleases = false;
+    }
     if (targetBufferSizeReduced) {
       trim();
     }
@@ -152,6 +170,9 @@ public final class DefaultAllocator implements Allocator {
   public synchronized void release(Allocation allocation) {
     availableAllocations[availableCount++] = allocation;
     allocatedCount--;
+    if (trimLateReleases) {
+      trim();
+    }
   }
 
   @Override
@@ -160,6 +181,9 @@ public final class DefaultAllocator implements Allocator {
       availableAllocations[availableCount++] = allocationNode.getAllocation();
       allocatedCount--;
       allocationNode = allocationNode.next();
+    }
+    if (trimLateReleases) {
+      trim();
     }
   }
 
