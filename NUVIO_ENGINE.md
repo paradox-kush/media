@@ -49,11 +49,16 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./gradlew --no-configuration-cache \
   fork of `decoder_ffmpeg`), not from this repo: `./gradlew :ffmpeg-decoder-downmix:assembleRelease`
   in NuvioTV (FFmpeg n7.0.2 static libs under its `src/main/jni/ffmpeg/android-libs`).
 - **av1 (dav1d)**: `git clone` `cpu_features` + `dav1d` into `libraries/decoder_av1/src/main/jni/`,
-  build `libdav1d.a` per ABI (upstream `build_dav1d.sh` needs bash ≥ 4; macOS `/bin/bash` is 3.2 —
-  use a `case`-based port), then `./gradlew :lib-decoder-av1:assembleRelease`.
+  then `libraries/decoder_av1/src/main/jni/build_dav1d_mac.sh <module/src/main> <NDK> darwin-x86_64`
+  (bash-3.2 port of upstream `build_dav1d.sh`, which needs bash ≥ 4; needs meson/ninja/nasm from brew),
+  then `./gradlew :lib-decoder-av1:assembleRelease`.
 - **mpegh**: `git clone --branch r3.0.2 https://github.com/Fraunhofer-IIS/mpeghdec.git
   libraries/decoder_mpegh/src/main/jni/libmpegh`, then `./gradlew :lib-decoder-mpegh:assembleRelease`.
-- **iamf**: 1.11.0 moved to `iamf_tools` (bazelisk). Not rebuilt by Tuvora so far.
+- **iamf**: 1.11.0 decodes via `iamf_tools` (bazel). `brew install bazelisk`; check out iamf_tools at the
+  commit in `libraries/decoder_iamf/README.md` (e552e7d6) into `libraries/decoder_iamf/src/main/jni/iamf_tools`;
+  run `libraries/decoder_iamf/src/main/jni/build_iamf_tools_mac.sh <module/src/main> <NDK>` (bash-3.2 port
+  of upstream `build_iamf_tools.sh`; `JAVA_HOME` = JDK 17/21 for bazel), then
+  `./gradlew :lib-decoder-iamf:assembleRelease`.
 - Upstream pins no NDK for the decoder modules; pass an init script setting
   `android.ndkVersion = "29.0.14206865"` to avoid AGP downloading its default NDK.
 
