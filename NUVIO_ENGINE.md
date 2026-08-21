@@ -1,5 +1,8 @@
 # Nuvio engine on androidx/media (Tuvora fork notes)
 
+Repo: https://github.com/paradox-kush/media (GitHub fork of androidx/media; default branch is the
+current engine branch). `nuvio-engine/1.8.0-halibiram*` preserve the original upstream-Nuvio branches.
+
 Branch `nuvio-engine/<media3-version>` = upstream tag `<media3-version>` + the Nuvio engine
 patch set (originally `halibiram/media:feature/nuvio-engine-config-api`, 21 commits on 1.8.0):
 
