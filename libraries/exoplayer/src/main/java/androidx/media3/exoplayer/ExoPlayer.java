@@ -2112,6 +2112,31 @@ public interface ExoPlayer extends Player {
   void release();
 
   /**
+   * Releases the player and reports whether the internal playback thread acknowledged renderer
+   * teardown before the configured release timeout.
+   *
+   * <p>This Nuvio fork extension exists because {@link #release()} cannot expose the timeout result.
+   * A false result must never be treated as affirmative resource-release proof.
+  */
+  @UnstableApi
+  default boolean releaseWithResult() {
+    release();
+    return false;
+  }
+
+  /**
+   * Clears the current video output and reports whether renderers acknowledged the detach before
+   * the configured surface-detach timeout.
+   *
+   * <p>This Nuvio fork extension removes callbacks even when renderer acknowledgement times out.
+  */
+  @UnstableApi
+  default boolean clearVideoSurfaceWithResult() {
+    clearVideoSurface();
+    return false;
+  }
+
+  /**
    * Returns whether {@link #release()} has been called on the player.
    *
    * <p>This method is allowed to be called after {@link #release()}.

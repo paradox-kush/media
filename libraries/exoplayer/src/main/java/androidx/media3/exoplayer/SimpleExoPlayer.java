@@ -489,6 +489,12 @@ public class SimpleExoPlayer extends BasePlayer implements ExoPlayer {
   }
 
   @Override
+  public boolean clearVideoSurfaceWithResult() {
+    blockUntilConstructorFinished();
+    return player.clearVideoSurfaceWithResult();
+  }
+
+  @Override
   public void clearVideoSurface(@Nullable Surface surface) {
     blockUntilConstructorFinished();
     player.clearVideoSurface(surface);
@@ -1108,6 +1114,12 @@ public class SimpleExoPlayer extends BasePlayer implements ExoPlayer {
   public void release() {
     blockUntilConstructorFinished();
     player.release();
+  }
+
+  @Override
+  public boolean releaseWithResult() {
+    blockUntilConstructorFinished();
+    return player.releaseWithResult();
   }
 
   @Override

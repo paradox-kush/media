@@ -17,6 +17,12 @@ patch set (originally `halibiram/media:feature/nuvio-engine-config-api`, 21 comm
   Dolby Vision profile 7 (dvhe.dtb) → HEVC decoder mapping.
 - Tuvora addition: `DefaultAllocator` returns native memory around `reset()` (post-reset trim
   window + native preallocations released on reset); see `DefaultAllocatorTest`.
+- Tuvora clean-player addition: `ExoPlayer.releaseWithResult()` and
+  `clearVideoSurfaceWithResult()` preserve the boolean acknowledgement already produced by
+  `ExoPlayerImplInternal`. A false result is an explicit renderer release/detach timeout and must
+  not satisfy a provider/surface ownership barrier. The ordinary void methods keep their upstream
+  behavior by delegating to the result-bearing variants. Other `ExoPlayer` implementations inherit
+  fail-closed defaults that perform the void operation but return false until they provide proof.
 
 ## Build the AARs consumed by NuvioTV (`app/libs/`)
 

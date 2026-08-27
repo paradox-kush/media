@@ -1127,6 +1127,11 @@ import java.util.function.IntConsumer;
 
   @Override
   public void release() {
+    releaseWithResult();
+  }
+
+  @Override
+  public boolean releaseWithResult() {
     Log.i(
         TAG,
         "Release "
@@ -1152,7 +1157,8 @@ import java.util.function.IntConsumer;
       virtualDeviceIdChangeListener.release();
     }
     stuckPlayerDetector.release();
-    if (!internalPlayer.release()) {
+    boolean releaseSucceeded = internalPlayer.release();
+    if (!releaseSucceeded) {
       // One of the renderers timed out releasing its resources.
       listeners.sendEvent(
           Player.EVENT_PLAYER_ERROR,
@@ -1195,6 +1201,7 @@ import java.util.function.IntConsumer;
               playbackInfo.timeline.getClass().getName(),
               playbackInfo.timeline.getWindowCount()));
     }
+    return releaseSucceeded;
   }
 
   @Override
@@ -1487,10 +1494,16 @@ import java.util.function.IntConsumer;
 
   @Override
   public void clearVideoSurface() {
+    clearVideoSurfaceWithResult();
+  }
+
+  @Override
+  public boolean clearVideoSurfaceWithResult() {
     verifyApplicationThread();
     removeSurfaceCallbacks();
-    setVideoOutputInternal(/* videoOutput= */ null);
+    boolean detachSucceeded = setVideoOutputInternal(/* videoOutput= */ null);
     maybeNotifySurfaceSizeChanged(/* width= */ 0, /* height= */ 0);
+    return detachSucceeded;
   }
 
   @Override
@@ -3007,7 +3020,7 @@ import java.util.function.IntConsumer;
     ownedSurface = surface;
   }
 
-  private void setVideoOutputInternal(@Nullable Object videoOutput) {
+  private boolean setVideoOutputInternal(@Nullable Object videoOutput) {
     boolean isReplacingVideoOutput = this.videoOutput != null && this.videoOutput != videoOutput;
     long timeoutMs = isReplacingVideoOutput ? detachSurfaceTimeoutMs : C.TIME_UNSET;
     // Note: We don't turn this method into a no-op if the output is being replaced with itself so
@@ -3027,6 +3040,7 @@ import java.util.function.IntConsumer;
               new ExoTimeoutException(ExoTimeoutException.TIMEOUT_OPERATION_DETACH_SURFACE),
               PlaybackException.ERROR_CODE_TIMEOUT));
     }
+    return isSuccess;
   }
 
   /**

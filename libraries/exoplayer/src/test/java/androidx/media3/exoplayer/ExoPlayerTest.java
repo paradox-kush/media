@@ -11792,6 +11792,32 @@ public final class ExoPlayerTest {
   }
 
   @Test
+  public void releaseWithResult_normalRelease_returnsTrue() {
+    ExoPlayer player =
+        parameterizeTestExoPlayerBuilder(
+                new TestExoPlayerBuilder(ApplicationProvider.getApplicationContext()))
+            .build();
+
+    boolean releaseAcknowledged = player.releaseWithResult();
+
+    assertThat(releaseAcknowledged).isTrue();
+    assertThat(player.isReleased()).isTrue();
+  }
+
+  @Test
+  public void clearVideoSurfaceWithResult_noActiveSurface_returnsTrue() {
+    ExoPlayer player =
+        parameterizeTestExoPlayerBuilder(
+                new TestExoPlayerBuilder(ApplicationProvider.getApplicationContext()))
+            .build();
+
+    boolean detachAcknowledged = player.clearVideoSurfaceWithResult();
+
+    assertThat(detachAcknowledged).isTrue();
+    player.release();
+  }
+
+  @Test
   public void releaseAfterVolumeChanges_triggerPendingDeviceVolumeEventsInListener()
       throws Exception {
     ExoPlayer player =
