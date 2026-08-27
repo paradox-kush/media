@@ -11802,6 +11802,18 @@ public final class ExoPlayerTest {
 
     assertThat(releaseAcknowledged).isTrue();
     assertThat(player.isReleased()).isTrue();
+    assertThat(player.awaitReleaseWithResult()).isTrue();
+  }
+
+  @Test
+  public void awaitReleaseWithResult_beforeRelease_returnsFalse() {
+    ExoPlayer player =
+        parameterizeTestExoPlayerBuilder(
+                new TestExoPlayerBuilder(ApplicationProvider.getApplicationContext()))
+            .build();
+
+    assertThat(player.awaitReleaseWithResult()).isFalse();
+    player.release();
   }
 
   @Test

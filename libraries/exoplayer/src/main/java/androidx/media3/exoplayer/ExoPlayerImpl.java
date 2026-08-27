@@ -1205,6 +1205,12 @@ import java.util.function.IntConsumer;
   }
 
   @Override
+  public boolean awaitReleaseWithResult() {
+    verifyApplicationThread();
+    return internalPlayer.awaitRelease();
+  }
+
+  @Override
   public boolean isReleased() {
     verifyApplicationThread();
     return playerReleased;

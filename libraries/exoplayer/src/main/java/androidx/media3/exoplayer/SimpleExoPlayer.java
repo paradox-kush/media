@@ -1123,6 +1123,12 @@ public class SimpleExoPlayer extends BasePlayer implements ExoPlayer {
   }
 
   @Override
+  public boolean awaitReleaseWithResult() {
+    blockUntilConstructorFinished();
+    return player.awaitReleaseWithResult();
+  }
+
+  @Override
   public PlayerMessage createMessage(PlayerMessage.Target target) {
     blockUntilConstructorFinished();
     return player.createMessage(target);

@@ -254,6 +254,7 @@ import java.util.Objects;
   private PlaybackInfo playbackInfo;
   private PlaybackInfoUpdate playbackInfoUpdate;
   private boolean releasedOnApplicationThread;
+  @Nullable private ConditionVariable releaseProcessedCondition;
   private boolean pauseAtEndOfWindow;
   private boolean pendingPauseAtEndOfPeriod;
   private boolean isRebuffering;
@@ -656,13 +657,27 @@ import java.util.Objects;
    * @return Whether the release succeeded. If false, the release timed out.
    */
   public boolean release() {
-    if (releasedOnApplicationThread || !playbackLooper.getThread().isAlive()) {
+    if (!playbackLooper.getThread().isAlive()) {
       return true;
     }
-    releasedOnApplicationThread = true;
-    ConditionVariable processedCondition = new ConditionVariable(clock);
-    handler.obtainMessage(MSG_RELEASE, processedCondition).sendToTarget();
-    return processedCondition.blockUninterruptible(releaseTimeoutMs);
+    if (!releasedOnApplicationThread) {
+      releasedOnApplicationThread = true;
+      releaseProcessedCondition = new ConditionVariable(clock);
+      handler.obtainMessage(MSG_RELEASE, releaseProcessedCondition).sendToTarget();
+    }
+    return checkNotNull(releaseProcessedCondition).blockUninterruptible(releaseTimeoutMs);
+  }
+
+  /** Returns whether a previously initiated release receives playback-thread acknowledgement. */
+  public boolean awaitRelease() {
+    if (!releasedOnApplicationThread) {
+      return false;
+    }
+    if (!playbackLooper.getThread().isAlive()) {
+      return true;
+    }
+    return releaseProcessedCondition != null
+        && releaseProcessedCondition.blockUninterruptible(releaseTimeoutMs);
   }
 
   public Looper getPlaybackLooper() {

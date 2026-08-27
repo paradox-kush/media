@@ -23,6 +23,9 @@ patch set (originally `halibiram/media:feature/nuvio-engine-config-api`, 21 comm
   not satisfy a provider/surface ownership barrier. The ordinary void methods keep their upstream
   behavior by delegating to the result-bearing variants. Other `ExoPlayer` implementations inherit
   fail-closed defaults that perform the void operation but return false until they provide proof.
+- `ExoPlayer.awaitReleaseWithResult()` waits on the original internal release condition without
+  initiating release again. This is the only valid follow-up after a timed-out release; a second
+  release call must not reinterpret `releasedOnApplicationThread` as renderer acknowledgement.
 
 ## Build the AARs consumed by NuvioTV (`app/libs/`)
 

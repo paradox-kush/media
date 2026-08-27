@@ -2125,6 +2125,19 @@ public interface ExoPlayer extends Player {
   }
 
   /**
+   * Waits for a previously initiated release to receive its internal playback-thread
+   * acknowledgement.
+   *
+   * <p>This Nuvio fork extension never initiates a second release. It returns false when release
+   * has not been initiated or acknowledgement does not arrive before the configured release
+   * timeout.
+   */
+  @UnstableApi
+  default boolean awaitReleaseWithResult() {
+    return false;
+  }
+
+  /**
    * Clears the current video output and reports whether renderers acknowledged the detach before
    * the configured surface-detach timeout.
    *
