@@ -1158,6 +1158,14 @@ public class MatroskaExtractor implements Extractor {
         break;
       case ID_TRACK_ENTRY:
         Track currentTrack = checkNotNull(this.currentTrack);
+        if (readTracks && tracks.get(currentTrack.number) != null) {
+          // A Tracks element read again (Tracks after the Clusters, reached in reading order after
+          // the detour, or after a seek to the start) keeps the Track already set up: it may have
+          // analysed samples (DTS-HD / DTS:X, HEVC transfer) that a fresh copy would undo. Stock
+          // 1.11.0 still re-publishes the formats at the end of Tracks (from these Tracks).
+          this.currentTrack = null;
+          break;
+        }
         if (currentTrack.codecId == null) {
           throw ParserException.createForMalformedContainer(
               "CodecId is missing in TrackEntry element", /* cause= */ null);
