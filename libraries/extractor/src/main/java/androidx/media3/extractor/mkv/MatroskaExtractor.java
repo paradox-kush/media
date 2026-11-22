@@ -152,6 +152,7 @@ public class MatroskaExtractor implements Extractor {
   private static final int BLOCK_STATE_DATA = 2;
 
   private static final int MAX_SEEK_HEAD_FOLLOWS = 4;
+  private static final int MAX_DTS_MIME_PEEK_BYTES = 256 * 1024;
 
   private static final String DOC_TYPE_MATROSKA = "matroska";
   private static final String DOC_TYPE_WEBM = "webm";
@@ -719,6 +720,21 @@ public class MatroskaExtractor implements Extractor {
   }
 
   private int finishReadAtEndOfInput() {
+    // A DTS track that never received a sample keeps its provisional A_DTS format; end the tracks
+    // anyway instead of leaving the player waiting for endTracks().
+    boolean publishedProvisionalDts = false;
+    for (int i = 0; i < tracks.size(); i++) {
+      Track track = tracks.valueAt(i);
+      if (track.waitingForDtsAnalysis && track.output != null) {
+        updateTrackFormatWithMetadata(track);
+        track.output.format(checkNotNull(track.format));
+        track.waitingForDtsAnalysis = false;
+        publishedProvisionalDts = true;
+      }
+    }
+    if (publishedProvisionalDts) {
+      maybeEndTracks();
+    }
     for (int i = 0; i < tracks.size(); i++) {
       Track track = tracks.valueAt(i);
       track.assertOutputInitialized();
@@ -1987,8 +2003,29 @@ public class MatroskaExtractor implements Extractor {
     }
 
     if (track.waitingForDtsAnalysis) {
-      checkNotNull(track.format);
-      track.format = DtsUtil.updateFormatWithDtsHdInfo(input, size, track.format);
+      Format dtsFormat = checkNotNull(track.format);
+      if (zlibSampleSource == null) {
+        try {
+          dtsFormat = DtsUtil.updateFormatWithDtsHdInfo(input, size, dtsFormat);
+        } catch (ParserException | RuntimeException e) {
+          // A malformed extension substream header must not fail the track: the sync-word check
+          // below still tells DTS-HD from core-only DTS.
+          input.resetPeekPosition();
+          Log.w(TAG, "DTS-HD header analysis failed, using sync words: " + e.getMessage());
+        }
+      }
+      if (MimeTypes.AUDIO_DTS.equals(dtsFormat.sampleMimeType)) {
+        // Stock analysis recognises only an extension substream after the core. A DTS:X profile 2
+        // stream starts with a UHD frame, and zlib-compressed samples must be read decompressed.
+        @Nullable byte[] sampleHead = peekSampleHead(input, min(size, MAX_DTS_MIME_PEEK_BYTES));
+        if (sampleHead != null) {
+          String mimeType = DtsUtil.getDtsAudioMimeType(sampleHead);
+          if (!mimeType.equals(dtsFormat.sampleMimeType)) {
+            dtsFormat = dtsFormat.buildUpon().setSampleMimeType(mimeType).build();
+          }
+        }
+      }
+      track.format = dtsFormat;
       track.output.format(track.format);
       track.waitingForDtsAnalysis = false;
       maybeEndTracks();
@@ -2208,6 +2245,27 @@ public class MatroskaExtractor implements Extractor {
     track.format = HevcAlternativeTransferSei.withColorTransfer(format, colorTransfer);
     checkNotNull(track.output).format(track.format);
     Log.i(TAG, "HEVC alternative transfer SEI: preferred transfer " + preferredTransfer);
+  }
+
+  /**
+   * Returns the first {@code length} bytes of the current sample without consuming them, from the
+   * decompressed zlib buffer when one is active, or null if they are not available.
+   */
+  @Nullable
+  private byte[] peekSampleHead(ExtractorInput input, int length) throws IOException {
+    byte[] target = new byte[length];
+    if (zlibSampleSource != null) {
+      if (zlibSampleSource.bytesLeft() < length) {
+        return null;
+      }
+      int position = zlibSampleSource.getPosition();
+      zlibSampleSource.readBytes(target, /* offset= */ 0, length);
+      zlibSampleSource.setPosition(position);
+      return target;
+    }
+    boolean peeked = input.peekFully(target, /* offset= */ 0, length, /* allowEndOfInput= */ true);
+    input.resetPeekPosition();
+    return peeked ? target : null;
   }
 
   /**
