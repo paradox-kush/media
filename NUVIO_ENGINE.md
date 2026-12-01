@@ -27,7 +27,14 @@ patch set (originally `halibiram/media:feature/nuvio-engine-config-api`, 21 comm
   initiating release again. This is the only valid follow-up after a timed-out release; a second
   release call must not reinterpret `releasedOnApplicationThread` as renderer acknowledgement.
 
-## Build the AARs consumed by NuvioTV (`app/libs/`)
+## Build the AARs consumed by NuvioTV and NuvioMobile
+
+Use `tuvora/build-aars.sh --native-from <prepared checkout> --ffmpeg-aar <NuvioTV ffmpeg AAR>`: it
+builds the whole set from a clean tree, stamps the engine commit into every AAR and writes
+`MANIFEST.txt`; copy the AARs and `MANIFEST.txt` into both apps. `PATCHES.md` lists every patch on
+the stock tag. The manual recipe below is what the script runs.
+
+### Manual recipe (`app/libs/`)
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17      # build
